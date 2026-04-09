@@ -1,0 +1,2 @@
+@import "tailwindcss";
+@config "../../tailwind.config.js"; /* যদি আপনার আলাদা config ফাইল থাকে */

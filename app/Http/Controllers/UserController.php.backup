@@ -1,0 +1,343 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use App\Models\User;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
+
+class UserController extends Controller
+{
+    public function index()
+    {
+        return view('admin.users');
+    }
+
+    public function apiUsers(Request $request)
+    {
+        $query = User::select('id', 'name', 'email', 'role', 'created_at', 'updated_at');
+
+        // Search functionality
+        if ($request->search) {
+            $search = $request->search;
+            $query->where(function($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        // Filter by role
+        if ($request->role && $request->role !== 'all') {
+            $query->where('role', $request->role);
+        }
+
+        // Sort
+        $sortField = $request->sort ?? 'created_at';
+        $sortDirection = $request->direction ?? 'desc';
+        $query->orderBy($sortField, $sortDirection);
+
+        // Pagination
+        $perPage = $request->per_page ?? 10;
+        $users = $query->paginate($perPage);
+
+        return response()->json($users);
+    }
+
+    public function store(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:255',
+            'email' => 'required|string|email|max:255|unique:users',
+            'password' => 'required|string|min:8|confirmed',
+            'role' => 'required|in:admin,manager,user',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 422);
+        }
+
+        $user = User::create([
+            'name' => $request->name,
+            'email' => $request->email,
+            'password' => Hash::make($request->password),
+            'role' => $request->role,
+        ]);
+
+        return response()->json(['message' => 'User created successfully', 'user' => $user], 201);
+    }
+
+    public function show($id)
+    {
+        $user = User::select('id', 'name', 'email', 'role', 'created_at', 'updated_at')->findOrFail($id);
+        return response()->json($user);
+    }
+
+    public function update(Request $request, $id)
+    {
+        $user = User::findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:255',
+            'email' => 'required|string|email|max:255|unique:users,email,' . $id,
+            'role' => 'required|in:admin,manager,user',
+            'password' => 'nullable|string|min:8|confirmed',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 422);
+        }
+
+        $user->name = $request->name;
+        $user->email = $request->email;
+        $user->role = $request->role;
+
+        if ($request->password) {
+            $user->password = Hash::make($request->password);
+        }
+
+        $user->save();
+
+        return response()->json(['message' => 'User updated successfully', 'user' => $user]);
+    }
+
+    public function destroy($id)
+    {
+        $user = User::findOrFail($id);
+
+        // Prevent deletion of the last admin
+        if ($user->role === 'admin') {
+            $adminCount = User::where('role', 'admin')->count();
+            if ($adminCount <= 1) {
+                return response()->json(['error' => 'Cannot delete the last admin user'], 422);
+            }
+        }
+
+        $user->delete();
+
+        return response()->json(['message' => 'User deleted successfully']);
+    }
+
+    public function bulkDelete(Request $request)
+    {
+        $ids = $request->ids;
+
+        if (empty($ids)) {
+            return response()->json(['error' => 'No users selected'], 422);
+        }
+
+        // Prevent deletion of all admins
+        $adminIds = User::where('role', 'admin')->whereIn('id', $ids)->pluck('id');
+        $totalAdmins = User::where('role', 'admin')->count();
+
+        if ($adminIds->count() >= $totalAdmins) {
+            return response()->json(['error' => 'Cannot delete all admin users'], 422);
+        }
+
+        User::whereIn('id', $ids)->delete();
+
+        return response()->json(['message' => 'Users deleted successfully']);
+    }
+
+    public function getStats()
+    {
+        $stats = [
+            'total_users' => User::count(),
+            'admin_count' => User::where('role', 'admin')->count(),
+            'manager_count' => User::where('role', 'manager')->count(),
+            'user_count' => User::where('role', 'user')->count(),
+            'recent_users' => User::orderBy('created_at', 'desc')->take(5)->get(['id', 'name', 'email', 'role', 'created_at']),
+        ];
+
+        return response()->json($stats);
+    }
+
+    public function getCurrentUser()
+    {
+        $user = auth()->user();
+        if ($user) {
+            return response()->json([
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => $user->role,
+                'created_at' => $user->created_at,
+            ]);
+        }
+
+        return response()->json(['error' => 'User not authenticated'], 401);
+    }
+
+    public function getEmergencyStats()
+    {
+        // Mock data for now - replace with real queries
+        $stats = [
+            'active_requests' => rand(5, 20),
+            'available_helpers' => rand(10, 50),
+            'today_completed' => rand(15, 40),
+            'urgent_requests' => rand(1, 5),
+            'helper_count' => User::where('role', 'helper')->count(),
+            'total_revenue' => rand(1000, 5000),
+            'avg_rating' => rand(35, 48) / 10, // 3.5 to 4.8
+        ];
+
+        return response()->json($stats);
+    }
+
+    public function getRecentRequests()
+    {
+        // Mock data for now - replace with real queries
+        $requests = [
+            [
+                'id' => 1,
+                'service_type' => 'Medical',
+                'customer_name' => 'John Doe',
+                'priority' => 'urgent',
+                'time_ago' => '5 minutes ago'
+            ],
+            [
+                'id' => 2,
+                'service_type' => 'Mechanical',
+                'customer_name' => 'Jane Smith',
+                'priority' => 'medium',
+                'time_ago' => '15 minutes ago'
+            ],
+            [
+                'id' => 3,
+                'service_type' => 'Home',
+                'customer_name' => 'Bob Johnson',
+                'priority' => 'low',
+                'time_ago' => '30 minutes ago'
+            ]
+        ];
+
+        return response()->json($requests);
+    }
+
+
+
+public function getEmergencyStats()
+{
+    // Mock data for now - replace with real queries
+    $stats = [
+        'active_requests' => rand(5, 20),
+        'available_helpers' => rand(10, 50),
+        'today_completed' => rand(15, 40),
+        'urgent_requests' => rand(1, 5),
+        'helper_count' => User::where('role', 'helper')->count(),
+        'total_revenue' => rand(1000, 5000),
+        'avg_rating' => rand(35, 48) / 10, // 3.5 to 4.8
+    ];
+
+    return response()->json($stats);
+}
+
+public function getRecentRequests()
+{
+    // Mock data for now - replace with real queries
+    $requests = [
+        [
+            'id' => 1,
+            'service_type' => 'Medical',
+            'customer_name' => 'John Doe',
+            'priority' => 'urgent',
+            'time_ago' => '5 minutes ago'
+        ],
+        [
+            'id' => 2,
+            'service_type' => 'Mechanical',
+            'customer_name' => 'Jane Smith',
+            'priority' => 'medium',
+            'time_ago' => '15 minutes ago'
+        ],
+        [
+            'id' => 3,
+            'service_type' => 'Home',
+            'customer_name' => 'Bob Johnson',
+            'priority' => 'low',
+            'time_ago' => '30 minutes ago'
+        ]
+    ];
+
+    return response()->json($requests);
+}
+
+public function broadcastEmergency(Request $request)
+{
+    $message = $request->input('message');
+
+    // Mock broadcast - replace with real notification system
+    // In real implementation, this would:
+    // 1. Send push notifications to all available helpers
+    // 2. Send SMS alerts
+    // 3. Send email notifications
+    // 4. Store broadcast in database
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Emergency alert broadcasted successfully',
+        'recipients' => rand(20, 100) // Number of helpers notified
+    ]);
+}
+
+public function createEmergencyRequest(Request $request)
+{
+    // Validate request data
+    $validated = $request->validate([
+        'service_id' => 'required|exists:services,id',
+        'priority' => 'required|in:low,medium,urgent',
+        'title' => 'required|string|max:255',
+        'description' => 'required|string',
+        'location' => 'required|string',
+        'offered_price' => 'nullable|numeric|min:0',
+        'requested_at' => 'required|date'
+    ]);
+
+    // Create emergency request
+    $emergencyRequest = \App\Models\EmergencyRequest::create([
+        'customer_id' => auth()->id(),
+        'service_id' => $validated['service_id'],
+        'priority' => $validated['priority'],
+        'title' => $validated['title'],
+        'description' => $validated['description'],
+        'location' => $validated['location'],
+        'offered_price' => $validated['offered_price'],
+        'requested_at' => $validated['requested_at'],
+        'status' => 'pending'
+    ]);
+
+    // In real implementation, this would:
+    // 1. Notify available helpers of the new request
+    // 2. Send push notifications
+    // 3. Send SMS alerts to nearby helpers
+    // 4. Update statistics
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Emergency request submitted successfully',
+        'request_id' => $emergencyRequest->id
+    ]);
+}
+
+public function getMyEmergencyRequests()
+{
+    $requests = \App\Models\EmergencyRequest::where('customer_id', auth()->id())
+        ->with(['service:id,name', 'helper:id,name'])
+        ->orderBy('created_at', 'desc')
+        ->limit(10)
+        ->get()
+        ->map(function ($request) {
+            return [
+                'id' => $request->id,
+                'title' => $request->title,
+                'service_type' => $request->service->name,
+                'status' => $request->status,
+                'priority' => $request->priority,
+                'created_at' => $request->created_at->format('M j, Y g:i A'),
+                'helper_name' => $request->helper ? $request->helper->name : null
+            ];
+        });
+
+    return response()->json($requests);
+}
+}
